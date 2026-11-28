@@ -1893,15 +1893,30 @@ def _present(v):
     return v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() not in ('', 'nan', 'None')
 
 
+ROMAN_SUFFIXES = {'ii', 'iii', 'iv', 'vi', 'vii', 'viii'}
+
+
+def name_case(name):
+    """Title Case for a name typed in all capitals or all lowercase ("MARIA DE LA CRUZ-O'NEIL" →
+    "Maria De La Cruz-O'Neil"); a name with its own mixed capitalization is left as typed."""
+    name = ' '.join(name.split())
+    if not (name.isupper() or name.islower()):
+        return name
+    def word(m):
+        w = m.group()
+        return w.upper() if w.lower() in ROMAN_SUFFIXES else w[0].upper() + w[1:].lower()
+    return _re.sub(r"[^\W\d_]+", word, name)
+
+
 def student_label(row):
     """Display name for a Scores row: the Student column if it holds a name, else First + Last,
-    else 'Student <key/id/number>'."""
+    else 'Student <key/id/number>'. Names are shown in Title Case (see name_case)."""
     s = row.get('Student')
     if _present(s) and isinstance(s, str) and not s.strip().replace('.', '', 1).isdigit():
-        return ' '.join(s.split())
+        return name_case(s)
     parts = [str(row.get(c)).strip() for c in ('First', 'Last') if _present(row.get(c)) and isinstance(row.get(c), str)]
     if parts:
-        return ' '.join(parts)
+        return name_case(' '.join(parts))
     for c in ('Key', 'Student ID', 'ID', 'Student'):
         v = row.get(c)
         if _present(v):

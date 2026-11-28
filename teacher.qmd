@@ -39,7 +39,7 @@ print(lib.raw(lib.hero_html(x, eyebrow='Teacher-only report · Contains student 
 ```{python}
 #| output: asis
 print(lib.raw('<p class="privacy"><b>Teacher-only.</b> This page lists students by name. It is saved only on '
-              'this computer and is not uploaded. Do not post, email, or project it.</p>'))
+              'this computer and is not uploaded. Do not post, email, or project it to unauthorized parties.</p>'))
 ```
 
 ## Reteach Groups {#reteach nav="Reteach"}

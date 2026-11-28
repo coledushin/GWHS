@@ -8,6 +8,7 @@ For each subject (*/trends.yml): the month-over-month trends page (trends.qmd).
     python3 render.py                       # everything
     python3 render.py "US/June Regents"     # just the exams (and trends pages) whose path matches
     python3 render.py --no-teacher          # skip the teacher-only reports
+    python3 render.py --teacher-only        # only the teacher-only reports
     python3 render.py --suffix .quarto      # write us_..._report.quarto.html (side-by-side checks)
 """
 import argparse
@@ -48,12 +49,14 @@ def git_ignored(path):
     return subprocess.run(['git', 'check-ignore', '-q', path], cwd=ROOT).returncode == 0
 
 
-def render_exam(cfg_path, suffix='', teacher=True):
+def render_exam(cfg_path, suffix='', teacher=True, public=True):
     with open(cfg_path, encoding='utf-8') as fh:
         cfg = yaml.safe_load(fh)
     stem, ext = os.path.splitext(cfg['output'])
-    ok = quarto('report.qmd', cfg['title'], {'REPORT_CONFIG': cfg_path},
-                os.path.join(ROOT, stem + suffix + ext), cfg_path)
+    ok = True
+    if public:
+        ok = quarto('report.qmd', cfg['title'], {'REPORT_CONFIG': cfg_path},
+                    os.path.join(ROOT, stem + suffix + ext), cfg_path)
     if teacher:
         target = os.path.join(ROOT, stem.removesuffix('_report') + '_teacher' + suffix + ext)
         if not git_ignored(target):   # never write a page with student names where git could pick it up
@@ -77,6 +80,7 @@ def main():
     ap.add_argument('match', nargs='?', default='', help='only paths containing this')
     ap.add_argument('--suffix', default='', help='added before .html in the output name')
     ap.add_argument('--no-teacher', action='store_true', help='skip the teacher-only reports')
+    ap.add_argument('--teacher-only', action='store_true', help='only the teacher-only reports')
     args = ap.parse_args()
     os.chdir(ROOT)
     configs = sorted(p for p in glob.glob('*/*/report.yml') if args.match in p)
@@ -84,8 +88,9 @@ def main():
                     if args.match in p or any(args.match in e for e in yaml.safe_load(open(p))['exams']))
     if not configs and not trends:
         sys.exit(f'Nothing found matching "{args.match}"')
-    ok = [render_exam(p, args.suffix, not args.no_teacher) for p in configs]
-    ok += [render_trends(p, args.suffix) for p in trends]
+    ok = [render_exam(p, args.suffix, not args.no_teacher, not args.teacher_only) for p in configs]
+    if not args.teacher_only:
+        ok += [render_trends(p, args.suffix) for p in trends]
     print(f'\n{sum(ok)} of {len(ok)} rendered')
     sys.exit(0 if all(ok) else 1)
 
