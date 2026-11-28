@@ -1,0 +1,7 @@
+# Month-over-month trends page, rendered by render.py with trends.qmd.
+# List this year's exams in order; add each new CMA at the end.
+title: Global History — 2026–27 Trends
+output: Global/global_trends.html
+exams:
+  - Global/October CMA/report.yml
+  - Global/November CMA/report.yml

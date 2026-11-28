@@ -14,12 +14,14 @@ report.yml keys:
   subject       – 'US' or 'Global' (default: inferred from content-standard codes)
 """
 
+import glob
 import json
 import os
 import re as _re
 import uuid
 from collections import defaultdict
 from datetime import date
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -109,6 +111,8 @@ _PART_ALIASES = {'Part II': ['SEQ', 'CRQ'], 'Part III': ['EIE'],
                  'Part IIIA': ['IIIA'], 'Part IIIB': ['IIIB', 'CLE']}
 
 ESSAY_TARGET = 3   # rubric level treated as "on track" when summarizing 0–5 essays
+# Scores-sheet columns that identify a student (used only by the teacher-only report)
+NAME_COLS = ['Student', 'First', 'Last', 'Key', 'Student ID', 'ID']
 
 
 def _infer_subject(q):
@@ -166,8 +170,10 @@ def _written_items(df, written_raw, subject):
             if m and 29 <= int(m.group(1)) <= 34:
                 set_name = 'Set 1' if int(m.group(1)) <= 31 else 'Set 2'
 
+        skill = row.get('Skill_standard', row.get('Skill', ''))
         items.append(dict(id=wid, col=col, part=part, kind=kind, max=mx, group=group,
                           label=label, set=set_name, question=question,
+                          skill='' if pd.isna(skill) else str(skill).strip(),
                           tag=_task_tag(question) if kind == 'short' else '',
                           std=_std_code(content) if pd.notna(content) else '',
                           entered=bool(len(vals))))
@@ -341,7 +347,8 @@ def load_data(file, subject=None):
     else:
         df = df_renamed.copy()
         df['Class'] = 'All Students'
-    # Drop rows with no MC answers (empty or summary rows)
+    # Drop rows with no MC answers (empty or summary rows); named ones are kept aside as absent
+    absent = df[df[answer_cols].isna().all(axis=1)]
     df = df.dropna(subset=answer_cols, how='all')
     if 'Period' not in df.columns or df['Period'].isna().all():
         df['Period'] = 1
@@ -388,6 +395,8 @@ def load_data(file, subject=None):
             df.loc[empty, it['col']] = 0.0
             df.loc[empty, f"WB_{it['id']}"] = True
 
+    # Plain records, not a DataFrame: pandas compares attrs when it combines frames.
+    df.attrs['absent'] = absent[[c for c in absent.columns if c in NAME_COLS + ['Class', 'Period']]].to_dict('records')
     return df, q, written, subject, std_lookup, std_name, answer_cols, correct_cols, NQ
 
 
@@ -432,7 +441,13 @@ def fig_histogram(df, nq):
 
 
 def fig_class_bar(df, nq):
-    cp = df.groupby(['Class', 'Period'])['MC_Score'].agg(['mean', 'count']).reset_index()
+    return _class_period_bar(df, 'MC_Score', nq, 'Average Score by Class & Period',
+                             f'Avg Score (out of {nq})', lambda m: f'Avg {m:.1f}/{nq}')
+
+
+def _class_period_bar(df, col, ymax, title, ytitle, hover):
+    """One bar per class period, grouped by class. hover(mean) -> hover text."""
+    cp = df.groupby(['Class', 'Period'])[col].agg(['mean', 'count']).reset_index()
     classes = sorted(df['Class'].unique())
     bar_width, group_gap = 0.22, 0.15
     fig = go.Figure()
@@ -450,7 +465,7 @@ def fig_class_bar(df, nq):
                 text=[f"P{int(row['Period'])}"],
                 textposition='inside', insidetextanchor='end',
                 textfont=dict(color='white', size=11),
-                hovertemplate=f'Avg {row["mean"]:.1f}/{nq}  (n={int(row["count"])})<extra></extra>',
+                hovertemplate=f'{hover(row["mean"])}  (n={int(row["count"])})<extra></extra>',
                 showlegend=False, width=bar_width * 0.85,
             ))
         class_centers[cls] = current_x + (n_bars - 1) * bar_width / 2
@@ -458,9 +473,9 @@ def fig_class_bar(df, nq):
     fig.update_xaxes(tickvals=list(class_centers.values()), ticktext=list(class_centers.keys()),
                      showgrid=False, zeroline=False,
                      range=[-0.25, current_x - group_gap + 0.25])
-    fig.update_yaxes(title_text=f'Avg Score (out of {nq})', range=[0, nq],
+    fig.update_yaxes(title_text=ytitle, range=[0, ymax],
                      showgrid=True, gridcolor='#EEEEEE', zeroline=False)
-    fig.update_layout(**LAYOUT, title='Average Score by Class & Period', height=320)
+    fig.update_layout(**LAYOUT, title=title, height=320)
     return fig
 
 
@@ -764,33 +779,43 @@ def fig_standards(df, q, std_name, nq):
 
 
 def fig_groups(df, nq):
+    return _groups_bar(df, 'MC_Score', nq, 'Average Score by Student Group',
+                       f'Average Score (out of {nq})', '{:.1f}')
+
+
+def _student_groups(df):
     masks = {
         'General Ed':    (~df['Is_ELL']) & (~df['Is_IEP']),
         'IEP only':      (~df['Is_ELL']) & df['Is_IEP'],
         'ELL only':       df['Is_ELL']  & (~df['Is_IEP']),
         'Both ELL & IEP': df['Is_ELL']  & df['Is_IEP'],
     }
-    groups  = {n: m for n, m in masks.items() if m.sum() > 0}
+    return {n: m for n, m in masks.items() if m.sum() > 0}
+
+
+def _groups_bar(df, col, ymax, title, ytitle, fmt):
+    """Average of col for General Ed / IEP / ELL / both, with the overall average dotted."""
+    groups  = _student_groups(df)
     palette = [C['blue'], C['teal'], C['orange'], C['red']]
     fig = go.Figure()
     for (name, mask), color in zip(groups.items(), palette):
-        mean_val = df[mask]['MC_Score'].mean()
+        mean_val = df[mask][col].mean()
         n = int(mask.sum())
         fig.add_trace(go.Bar(
             x=[name], y=[mean_val], name=f'{name}  (n={n})',
             marker_color=color, marker_line_color='white', marker_line_width=1.5,
-            text=[f'{mean_val:.1f}'], textposition='outside', cliponaxis=False, width=0.45, hoverinfo='skip',
+            text=[fmt.format(mean_val)], textposition='outside', cliponaxis=False, width=0.45, hoverinfo='skip',
         ))
-    fig.add_hline(y=df['MC_Score'].mean(), line_dash='dot', line_color=C['navy'], opacity=0.55,
-                  annotation_text=f'Overall: {df["MC_Score"].mean():.1f}',
+    fig.add_hline(y=df[col].mean(), line_dash='dot', line_color=C['navy'], opacity=0.55,
+                  annotation_text=f'Overall: {fmt.format(df[col].mean())}',
                   annotation_position='top right', annotation_font=dict(size=10, color=C['navy']))
     fig.update_layout(**LAYOUT,
-        title='Average Score by Student Group', height=380, showlegend=True,
+        title=title, height=380, showlegend=True,
         legend=dict(orientation='h', y=-0.2, x=0.5, xanchor='center'),
         barmode='group',
         xaxis=dict(showticklabels=False, showgrid=False, zeroline=False),
-        yaxis=dict(title=f'Average Score (out of {nq})', range=[0, nq],
-                   showgrid=True, gridcolor='#EEEEEE', zeroline=False),
+        yaxis=dict(title=ytitle, range=[0, ymax], showgrid=True, gridcolor='#EEEEEE', zeroline=False,
+                   tickformat='.0%' if fmt.endswith('%}') else None),
     )
     return fig
 
@@ -1387,31 +1412,105 @@ def written_essay_html(df, items, show_classes=True):
     cfgs = {v: {'x': [data[v][0][s] for s in scores] + [data[v][1]],
                 'y': [data[v][2]] * (len(scores) + 1),
                 'text': [_txt(data[v][0][s]) for s in scores] + [_txt(data[v][1])]} for v in views}
-    html = _with_views(fig, cfgs)
+    return _with_views(fig, cfgs)
 
-    classes = _views(pool, show_classes)[1:]
-    if classes:
-        cfig = go.Figure()
-        for cls in classes:
-            cdf = pool[pool['Class'] == cls]
-            avgs = [float(cdf[it['col']].fillna(0).mean()) for it in items]
-            cfig.add_trace(go.Bar(
-                x=[it['label'] for it in items], y=avgs, name=f'{cls} (n={len(cdf)})',
-                marker_color=CLASS_COLORS.get(cls, C['blue']),
-                text=[f'{a:.1f}' for a in avgs], textposition='outside', cliponaxis=False,
-                textfont=dict(size=11, color=C['navy']),
-                hovertemplate=f'{cls}: %{{y:.2f}} / 5<extra></extra>',
-            ))
-        cfig.add_hline(y=ESSAY_TARGET, line_dash='dot', line_color=C['navy'], opacity=0.45,
-                       annotation_text=f'Level {ESSAY_TARGET}', annotation_position='top right',
-                       annotation_font=dict(size=10, color=C['navy']))
-        cfig.update_layout(**LAYOUT, title='Average Essay Score by Class', barmode='group', height=340,
-            legend=dict(orientation='h', y=-0.15, x=0.5, xanchor='center', yanchor='top'),
-            xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(size=12)),
-            yaxis=dict(title='Average rubric score', tickvals=[0, 1, 2, 3, 4, 5], range=[0, 5.6],
-                       showgrid=True, zeroline=False),
+
+def _written_score_groups(df, items):
+    """[(group name, kind, items, per-student score)] for each written group with scores entered,
+    over the students in the written pool. Short-answer groups score the share of credits
+    earned (0–1); essay groups score the average rubric level (0–5)."""
+    pool, out = _written_pool(df, items), []
+    for g in dict.fromkeys(it['group'] for it in items if it['entered']):
+        g_items = [it for it in items if it['group'] == g and it['entered']]
+        vals = pool[[it['col'] for it in g_items]].fillna(0)
+        kind = g_items[0]['kind']
+        score = vals.sum(axis=1) / len(g_items) if kind == 'short' else vals.mean(axis=1)
+        out.append((g, kind, g_items, score))
+    return pool, out
+
+
+def written_totals_html(df, items, show_classes=True):
+    """Short answers: how many students earned 0, 1, … credits (the written counterpart of
+    'How Did Students Score?'), with Overall / class views."""
+    pool, groups = _written_score_groups(df, items)
+    html = ''
+    for g, kind, g_items, score in groups:
+        if kind != 'short':
+            continue
+        k = len(g_items)
+        credits = (score * k).round().astype(int)
+        xs = list(range(k + 1))
+
+        def counts(mask):
+            c = [int(((credits == x) & mask).sum()) for x in xs]
+            n = max(sum(c), 1)
+            return c, [f'{v} student{"s" if v != 1 else ""} earned {x} of {k} credit{"s" if k != 1 else ""} '
+                       f'({v / n:.0%})' for x, v in zip(xs, c)]
+
+        views = _views(pool, show_classes)
+        data = {v: counts(pool['Class'].notna() if v == 'Overall' else pool['Class'] == v) for v in views}
+        c0, h0 = data['Overall']
+        fig = go.Figure(go.Bar(
+            x=xs, y=c0, marker_color=[pct_color(x / k) for x in xs],
+            marker_line_color='white', marker_line_width=1.5,
+            text=c0, textposition='outside', cliponaxis=False, textfont=dict(size=12, color=C['navy']),
+            hovertext=h0, hoverinfo='text', showlegend=False,
+        ))
+        fig.update_layout(**LAYOUT,
+            title=f'{g}: Credits Earned per Student', height=330,
+            xaxis=dict(title=f'Credits earned (out of {k})', tickvals=xs, showgrid=False, zeroline=False),
+            yaxis=dict(title='Number of students', showgrid=True, gridcolor='#EEEEEE', zeroline=False,
+                       rangemode='tozero'),
         )
-        html += to_div(cfig)
+        cfgs = {v: {'y': [data[v][0]], 'text': [data[v][0]], 'hovertext': [data[v][1]]} for v in views}
+        html += _with_views(fig, cfgs, traces=[0])
+    return html
+
+
+def written_class_html(df, items, show_classes=True, kind='short'):
+    """Written scores by class and period (the written counterpart of 'Average Score by Class &
+    Period'): % of credits earned for short answers, average rubric level for essays."""
+    if not show_classes:
+        return ''
+    pool, groups = _written_score_groups(df, items)
+    if pool['Class'].nunique() < 2 and pool['Period'].nunique() < 2:
+        return ''
+    html = ''
+    for g, g_kind, g_items, score in groups:
+        if g_kind != kind:
+            continue
+        if kind == 'short':
+            fig = _class_period_bar(pool.assign(_w=score), '_w', 1, f'{g}: % of Credits Earned by Class and Period',
+                                    '% of credits earned', lambda m: f'{m:.0%} of credits')
+            fig.update_yaxes(tickformat='.0%')
+        else:
+            fig = _class_period_bar(pool.assign(_w=score), '_w', 5, f'{g}: Average Rubric Score by Class and Period',
+                                    'Average rubric score', lambda m: f'Avg {m:.1f} / 5')
+            fig.add_hline(y=ESSAY_TARGET, line_dash='dot', line_color=C['navy'], opacity=0.45,
+                          annotation_text=f'Level {ESSAY_TARGET}', annotation_position='top right',
+                          annotation_font=dict(size=10, color=C['navy']))
+        html += to_div(fig)
+    return html
+
+
+def written_groups_html(df, items):
+    """Written scores by ELL / IEP group, with subgroup notes (the written counterpart of the
+    Student Group Comparison). One chart per written group."""
+    pool, groups = _written_score_groups(df, items)
+    if pool.empty or not (pool['Is_ELL'] | pool['Is_IEP']).any():
+        return ''
+    html = ''
+    for g, kind, g_items, score in groups:
+        sdf = pool.assign(_w=score)
+        if kind == 'short':
+            fig = _groups_bar(sdf, '_w', 1, f'{g}: % of Credits Earned by Student Group',
+                              '% of credits earned', '{:.0%}')
+            notes = subgroup_notes_html(sdf, '_w', '{:.0%}', 'percentage points', 100, f'{g}: subgroup notes')
+        else:
+            fig = _groups_bar(sdf, '_w', 5, f'{g}: Average Rubric Score by Student Group',
+                              'Average rubric score', '{:.1f}')
+            notes = subgroup_notes_html(sdf, '_w', '{:.1f}', 'rubric levels', 1, f'{g}: subgroup notes')
+        html += to_div(fig) + notes
     return html
 
 
@@ -1431,9 +1530,13 @@ def written_section_html(df, items, show_classes=True):
     short = written_short_html(df, items, show_classes)
     essay = written_essay_html(df, items, show_classes)
     if short:
-        html += '<h3 class="sub-head">Short answers</h3>' + short
+        html += ('<h3 class="sub-head">Short answers</h3>' + written_totals_html(df, items, show_classes)
+                 + short + written_class_html(df, items, show_classes))
     if essay:
-        html += '<h3 class="sub-head">Essays</h3>' + essay
+        html += '<h3 class="sub-head">Essays</h3>' + essay + written_class_html(df, items, show_classes, 'essay')
+    groups = written_groups_html(df, items)
+    if groups:
+        html += '<h3 class="sub-head">By student group</h3>' + groups
     missing = [it['label'] for it in items if not it['entered']]
     if missing:
         html += f'<p class="note">No scores entered yet for: {", ".join(missing)}.</p>'
@@ -1573,24 +1676,26 @@ def kpi_html(df, nq):
             + '</div>')
 
 
-def subgroup_notes_html(df):
+def subgroup_notes_html(df, col='MC_Score', fmt='{:.1f}', gap_unit='pts', scale=1.0, title='Subgroup notes'):
+    """ELL / IEP averages of col vs. everyone else. Gaps are shown in gap_unit after
+    multiplying by scale (e.g. scale=100, gap_unit='points' for a 0–1 share)."""
     lines = []
     for flag, name in [('Is_ELL', 'ELL'), ('Is_IEP', 'IEP'), (None, 'Both ELL & IEP')]:
         mask = (df['Is_ELL'] & df['Is_IEP']) if flag is None else df[flag]
         n_g  = int(mask.sum())
         if n_g > 0:
-            avg_g = df[mask]['MC_Score'].mean()
-            avg_o = df[~mask]['MC_Score'].mean()
-            gap   = avg_o - avg_g
-            note  = (f'{abs(gap):.1f} pts {"lower" if gap > 0 else "higher"}'
+            avg_g = df[mask][col].mean()
+            avg_o = df[~mask][col].mean()
+            gap   = (avg_o - avg_g) * scale
+            note  = (f'{abs(gap):.1f} {gap_unit} {"lower" if gap > 0 else "higher"}'
                      if abs(gap) >= 0.5 else 'minimal gap')
             lines.append(
-                f'<li><b>{name}</b> <span class="muted">(n={n_g})</span> — averaged {avg_g:.1f} '
-                f'vs. {avg_o:.1f} for other students <span class="pill">{note}</span></li>')
+                f'<li><b>{name}</b> <span class="muted">(n={n_g})</span> — averaged {fmt.format(avg_g)} '
+                f'vs. {fmt.format(avg_o)} for other students <span class="pill">{note}</span></li>')
     if not lines:
-        return ('<div class="callout"><div class="callout-title">Subgroup notes</div>'
+        return (f'<div class="callout"><div class="callout-title">{title}</div>'
                 '<p class="muted" style="margin:0">No students are flagged ELL or IEP in this data.</p></div>')
-    return (f'<div class="callout"><div class="callout-title">Subgroup notes</div>'
+    return (f'<div class="callout"><div class="callout-title">{title}</div>'
             f'<ul>{"".join(lines)}</ul></div>')
 
 
@@ -1750,18 +1855,18 @@ def md_section(title, anchor, label, html, subtitle=''):
     return f'\n## {title} {{#{anchor} nav="{label}"}}\n{sub}{raw(html)}'
 
 
-def hero_html(ctx):
+def hero_html(ctx, eyebrow='GWHS Social Studies · Assessment Report', home_link=None, extra_meta=()):
     n_classes = ctx.df['Class'].nunique()
     meta = [f'{len(ctx.df)} students', f'{ctx.nq} multiple-choice questions']
     if ctx.has_written:
         meta.append(f'{len(ctx.written)} written')
     if ctx.show_classes:
         meta.append(f'{n_classes} class{"es" if n_classes != 1 else ""}')
-    meta_html = ''.join(f'<span>{m}</span>' for m in meta)
+    meta_html = ''.join(f'<span>{m}</span>' for m in list(meta) + list(extra_meta))
     return f'''<header class="hero">
     <div class="hero-inner">
-      <a class="home-link" href="{ctx.home_link}">← All reports</a>
-      <p class="eyebrow">GWHS Social Studies · Assessment Report</p>
+      <a class="home-link" href="{home_link or ctx.home_link}">← All reports</a>
+      <p class="eyebrow">{eyebrow}</p>
       <h1>{ctx.title}</h1>
       <div class="meta">{meta_html}</div>
     </div>
@@ -1781,3 +1886,514 @@ def write_plotly_js(path):
     if not os.path.exists(path) or os.path.getsize(path) != len(js.encode()):
         with open(path, 'w', encoding='utf-8') as fh:
             fh.write(js)
+
+
+# ── Students and exam order (shared by the teacher report and the trends page) ────────────
+def _present(v):
+    return v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() not in ('', 'nan', 'None')
+
+
+def student_label(row):
+    """Display name for a Scores row: the Student column if it holds a name, else First + Last,
+    else 'Student <key/id/number>'."""
+    s = row.get('Student')
+    if _present(s) and isinstance(s, str) and not s.strip().replace('.', '', 1).isdigit():
+        return ' '.join(s.split())
+    parts = [str(row.get(c)).strip() for c in ('First', 'Last') if _present(row.get(c)) and isinstance(row.get(c), str)]
+    if parts:
+        return ' '.join(parts)
+    for c in ('Key', 'Student ID', 'ID', 'Student'):
+        v = row.get(c)
+        if _present(v):
+            return f'Student {int(v) if isinstance(v, float) and v.is_integer() else v}'
+    return 'Unnamed student'
+
+
+def is_named(label):
+    return not (label.startswith('Student ') or label == 'Unnamed student')
+
+
+def name_key(label):
+    """Key for matching the same student across exams (case and spacing ignored)."""
+    return ' '.join(label.lower().split())
+
+
+def name_sort(label):
+    if not is_named(label):
+        tail = label.split(' ', 1)[-1]
+        return (1, f'{float(tail):012.2f}' if tail.replace('.', '', 1).isdigit() else tail)
+    return (0, label.split()[-1].lower(), label.lower())
+
+
+def load_trends(path):
+    import yaml
+    with open(path, encoding='utf-8') as fh:
+        return yaml.safe_load(fh)
+
+
+def find_trends(cfg_path):
+    """(trends.yml path, its contents) for the subject whose exam list includes cfg_path."""
+    for p in sorted(glob.glob('*/trends.yml')):
+        t = load_trends(p)
+        if cfg_path in t.get('exams', []):
+            return p, t
+    return None, None
+
+
+def previous_config(cfg_path):
+    _, t = find_trends(cfg_path)
+    if not t:
+        return None
+    exams = t['exams']
+    i = exams.index(cfg_path)
+    return exams[i - 1] if i > 0 else None
+
+
+def exam_label(cfg_path):
+    """'October CMA' from 'Global/October CMA/report.yml'."""
+    return os.path.basename(os.path.dirname(cfg_path))
+
+
+def exam_summary(cfg_path):
+    """One exam, reduced to what the trends page and the teacher report compare across months:
+    per-student percentages and per-skill percentages."""
+    ctx = prepare(load_config(cfg_path))
+    df, q, nq = ctx.df, ctx.q, ctx.nq
+    stu = pd.DataFrame({
+        'label': [student_label(r) for _, r in df.iterrows()],
+        'Class': df['Class'].values, 'Period': df['Period'].values,
+        'ELL': df['Is_ELL'].values, 'IEP': df['Is_IEP'].values,
+        'mc': (df['MC_Score'] / nq).values,
+    }, index=df.index)
+    stu['key'] = stu['label'].map(name_key)
+    kinds = {}
+    for it in ctx.written:
+        if it['entered']:
+            kinds.setdefault(it['kind'], []).append(it)
+    pool = _written_pool(df, ctx.written)
+    if 'short' in kinds:
+        cols = [it['col'] for it in kinds['short']]
+        stu['crq'] = (df[cols].fillna(0).sum(axis=1) / len(cols)).where(df.index.isin(pool.index))
+    if 'essay' in kinds:
+        cols = [it['col'] for it in kinds['essay']]
+        stu['essay'] = df[cols].mean(axis=1)
+    skills = []
+    if 'Skill' in q.columns:
+        for skill, grp in q.groupby(q['Skill'].astype(str).str.strip()):
+            if skill and skill.lower() not in ('nan', 'none'):
+                qns = grp['Q_Num'].astype(int).tolist()
+                skills.append((skill, 'MC', float(np.mean([df[f'Q{n}'].mean() for n in qns])), len(qns)))
+    for it in kinds.get('short', []):
+        if it['skill']:
+            skills.append((it['skill'], 'CRQ', float(pool[it['col']].mean()), 1))
+    return SimpleNamespace(label=exam_label(cfg_path), cfg=cfg_path, ctx=ctx, students=stu, skills=skills,
+                           named=bool(stu['label'].map(is_named).any()))
+
+
+# ── Teacher-only report (teacher.qmd) ─────────────────────────────────────────────────────
+def _esc(s):
+    import html as _h
+    return _h.escape(str(s))
+
+
+def _std_groups(q):
+    groups = {}
+    for _, row in q.iterrows():
+        raw = row.get('Content_Std', '')
+        code = str(raw).strip() if _present(raw) else ''
+        groups.setdefault(code or f"Q{int(row['Q_Num'])}", []).append(int(row['Q_Num']))
+    return groups
+
+
+def _class_filter(target, classes):
+    if len(classes) < 2:
+        return ''
+    btns = ''.join(f'<button class="q-btn{" q-btn-active" if c == "All classes" else ""}" '
+                   f'data-tf="{_esc(target)}" data-class="{_esc(c)}">{_esc(c)}</button>'
+                   for c in ['All classes'] + classes)
+    return f'<div class="q-btns"><span class="btn-label">Classes</span>{btns}</div>'
+
+
+def teacher_grid_html(ctx, prev=None):
+    """One row per student: each MC answer (green right, red wrong, gray blank), MC score,
+    written results, change since the previous CMA, and the standards to reteach."""
+    df, q, nq = ctx.df, ctx.q, ctx.nq
+    stds = _std_groups(q)
+    q_std = {int(r['Q_Num']): (str(r['Content_Std']) if _present(r.get('Content_Std')) else '') for _, r in q.iterrows()}
+    w_items = [it for it in ctx.written if it['entered']]
+    prev_mc = {}
+    if prev is not None and prev.named:
+        prev_mc = dict(zip(prev.students['key'], prev.students['mc']))
+    labels = {i: student_label(r) for i, r in df.iterrows()}
+
+    head = ('<th data-sort="text">Student</th><th data-sort="text">Class</th><th data-sort="num">P</th>'
+            '<th data-sort="text" title="ELL / IEP">Flags</th>'
+            + ''.join(f'<th class="qc" data-sort="num" title="{_esc(ctx.std_name(q_std[i], 60) if q_std[i] else "")}">Q{i}</th>'
+                      for i in range(1, nq + 1))
+            + f'<th data-sort="num">MC</th>'
+            + ''.join(f'<th class="qc" data-sort="num" title="{_esc(_wrap(it["question"], 80))}">{_esc(it["label"])}</th>'
+                      for it in w_items)
+            + (f'<th data-sort="num" title="Change in MC % correct since {_esc(prev.label)}">vs. {_esc(prev.label.split()[0][:3])}</th>' if prev_mc else '')
+            + '<th data-sort="text">Standards below 50%</th>')
+    rows = []
+    for i in sorted(df.index, key=lambda i: (str(df.at[i, 'Class']), name_sort(labels[i]))):
+        r = df.loc[i]
+        flags = ' '.join(f for f, on in (('ELL', r['Is_ELL']), ('IEP', r['Is_IEP'])) if on)
+        cells = []
+        for n in range(1, nq + 1):
+            ans = r.get(f'Q{n}_ans')
+            if not _present(ans):
+                cells.append('<td class="qc blank" data-v="-1">–</td>')
+            else:
+                try:
+                    a = int(ans) if float(ans).is_integer() else ans
+                except (TypeError, ValueError):
+                    a = str(ans).strip()   # a code such as 'M'; scored as incorrect
+                ok = r[f'Q{n}'] == 1
+                cells.append(f'<td class="qc {"ok" if ok else "no"}" data-v="{1 if ok else 0}">{a}</td>')
+        pct = r['MC_Score'] / nq
+        mc = (f'<td data-v="{pct:.4f}"><span class="chip" style="--c:{pct_color(pct)}">'
+              f'{int(r["MC_Score"])}/{nq}</span></td>')
+        wcells = []
+        for it in w_items:
+            v, blank = r.get(it['col']), bool(r.get(f"WB_{it['id']}", False))
+            if not _present(v):
+                wcells.append('<td class="qc" data-v="-2" title="Not scored yet"></td>')
+            elif it['kind'] == 'short':
+                cls, txt = (('blank', '–') if blank else (('ok', '✓') if v > 0 else ('no', '✗')))
+                wcells.append(f'<td class="qc {cls}" data-v="{-1 if blank else v}">{txt}</td>')
+            else:
+                wcells.append(f'<td class="qc" data-v="{v}" style="color:{_essay_status_color(v)};font-weight:700">{v:g}</td>')
+        chg = ''
+        if prev_mc:
+            pv = prev_mc.get(name_key(labels[i]))
+            if pv is None or not is_named(labels[i]):
+                chg = '<td data-v="-999" class="muted" title="Not matched to the previous CMA">—</td>'
+            else:
+                d = (pct - pv) * 100
+                col = C['teal'] if d >= 5 else (C['red'] if d <= -5 else C['gray'])
+                chg = f'<td data-v="{d:.1f}" style="color:{col};font-weight:600" title="{pv:.0%} → {pct:.0%}">{d:+.0f}</td>'
+        weak = [code for code, qns in stds.items() if np.mean([r[f'Q{n}'] for n in qns]) < 0.5]
+        reteach = ' '.join(f'<span class="tag" title="{_esc(ctx.std_name(c, 80) if not c.startswith("Q") else c)}">'
+                           f'{_esc(c)}</span>' for c in weak)
+        rows.append(f'<tr data-class="{_esc(r["Class"])}"><td class="nm">{_esc(labels[i])}</td><td>{_esc(r["Class"])}</td>'
+                    f'<td>{int(r["Period"]) if _present(r["Period"]) else ""}</td><td class="flags">{flags}</td>'
+                    + ''.join(cells) + mc + ''.join(wcells) + chg + f'<td class="rt">{reteach}</td></tr>')
+    classes = sorted(df['Class'].unique().tolist())
+    legend = ('<p class="note">Each cell shows the answer the student chose: <span class="lg ok">correct</span>, '
+              '<span class="lg no">incorrect</span>, or <span class="lg blank">blank</span>. '
+              'Written questions: ✓ earned the credit, ✗ attempted without credit, – left blank, and an empty '
+              'cell means not scored yet. Click a column heading to sort. Hold the pointer over a heading to see '
+              'its standard or question.'
+              + (f' The <b>vs. {_esc(prev.label.split()[0][:3])}</b> column is the change in the student’s '
+                 f'multiple-choice percentage since the {_esc(prev.label)}.' if prev_mc else '') + '</p>')
+    return (_class_filter('grid', classes) + legend
+            + f'<div class="tscroll"><table class="tgrid sortable" data-t="grid"><thead><tr>{head}</tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def _names_by_class(df, mask, labels, extra=None):
+    """'<b>Class</b>: name, name' lines (one per class), or '' when the mask is empty."""
+    out = []
+    for cls in sorted(df.loc[mask, 'Class'].unique().tolist()):
+        idx = sorted(df.index[mask & (df['Class'] == cls)], key=lambda i: name_sort(labels[i]))
+        names = ', '.join(_esc(labels[i]) + (f' <span class="muted">({extra(i)})</span>' if extra else '') for i in idx)
+        out.append(f'<div class="rg-class" data-class="{_esc(cls)}"><b>{_esc(cls)}</b> '
+                   f'<span class="muted">({len(idx)})</span>: {names}</div>')
+    return ''.join(out)
+
+
+def teacher_reteach_html(ctx):
+    """Small groups: per content standard, students below 50% on its questions; per CRQ, who
+    left it blank vs. attempted without credit; per essay, who scored below Level 3."""
+    df, q = ctx.df, ctx.q
+    labels = {i: student_label(r) for i, r in df.iterrows()}
+    cards = []
+    stds = _std_groups(q)
+    order = sorted(stds, key=lambda c: np.mean([df[f'Q{n}'].mean() for n in stds[c]]))
+    for code in order:
+        qns = stds[code]
+        per = df[[f'Q{n}' for n in qns]].mean(axis=1)
+        mask = per < 0.5
+        if not mask.any():
+            continue
+        overall = float(np.mean([df[f'Q{n}'].mean() for n in qns]))
+        title = ctx.std_name(code, 70) if not code.startswith('Q') else code
+        cards.append(f'<div class="rg"><div class="rg-head"><span class="chip" style="--c:{pct_color(overall)}">{overall:.0%}</span>'
+                     f'<b>{_esc(title)}</b> <span class="muted">{", ".join(f"Q{n}" for n in qns)} · '
+                     f'{int(mask.sum())} students below 50%</span></div>{_names_by_class(df, mask, labels)}</div>')
+    for it in ctx.written:
+        if not it['entered']:
+            continue
+        v = df[it['col']]
+        if it['kind'] == 'short':
+            blank = df[f"WB_{it['id']}"].astype(bool) & v.notna()
+            wrong = (v == 0) & ~blank
+            parts = ''.join(f'<div class="rg-sub">{lbl}</div>' + _names_by_class(df, m, labels)
+                            for lbl, m in (('Left blank', blank), ('Answered, did not earn credit', wrong)) if m.any())
+        else:
+            low = v.notna() & (v < ESSAY_TARGET)
+            parts = (f'<div class="rg-sub">Below Level {ESSAY_TARGET}</div>'
+                     + _names_by_class(df, low, labels, extra=lambda i: f'{df.at[i, it["col"]]:g}')) if low.any() else ''
+        if parts:
+            tag = f' · {it["tag"]}' if it.get('tag') else ''
+            cards.append(f'<div class="rg"><div class="rg-head"><b>{_esc(it["label"])}{_esc(tag)}</b> '
+                         f'<span class="muted">{_esc(_wrap(it["question"], 140)) if it["question"] else ""}</span></div>{parts}</div>')
+    classes = sorted(df['Class'].unique().tolist())
+    if not cards:
+        return '<p class="muted">No student is below 50% on any standard.</p>'
+    return _class_filter('rg', classes) + f'<div class="rg-list" data-t="rg">{"".join(cards)}</div>'
+
+
+def teacher_check_html(ctx):
+    """Students to follow up with: absent, written not scored yet, MC questions left blank."""
+    df = ctx.df
+    labels = {i: student_label(r) for i, r in df.iterrows()}
+    out = []
+    absent = pd.DataFrame(df.attrs.get('absent') or [])
+    if len(absent):
+        al = {i: student_label(r) for i, r in absent.iterrows()}
+        named = [i for i in absent.index if is_named(al[i]) or any(_present(absent.at[i, c]) for c in absent.columns if c in NAME_COLS)]
+        if named:
+            a = absent.loc[named].copy()
+            a['Class'] = a['Class'].fillna('No class')
+            out.append(f'<div class="rg"><div class="rg-head"><b>No answers entered</b> '
+                       f'<span class="muted">absent or not entered yet ({len(named)})</span></div>'
+                       + _names_by_class(a, pd.Series(True, index=a.index), al) + '</div>')
+    pool = _written_pool(df, ctx.written)
+    if any(it['entered'] for it in ctx.written) and len(pool) < len(df):
+        m = ~df.index.isin(pool.index)
+        out.append(f'<div class="rg"><div class="rg-head"><b>Written response not scored yet</b> '
+                   f'<span class="muted">took the multiple choice ({int(m.sum())})</span></div>'
+                   + _names_by_class(df, pd.Series(m, index=df.index), labels) + '</div>')
+    m = df['MC_Blank'] > 0
+    if m.any():
+        out.append(f'<div class="rg"><div class="rg-head"><b>Left multiple-choice questions blank</b> '
+                   f'<span class="muted">{int(m.sum())}</span></div>'
+                   + _names_by_class(df, m, labels, extra=lambda i: f'{int(df.at[i, "MC_Blank"])} blank') + '</div>')
+    if not out:
+        return '<p class="muted">No follow-ups. Every student has answers and written scores.</p>'
+    return _class_filter('chk', sorted(df['Class'].unique().tolist())) + f'<div class="rg-list" data-t="chk">{"".join(out)}</div>'
+
+
+# ── Month-over-month trends (trends.qmd) ─────────────────────────────────────────────────
+def _trend_line(exams, series, title, ytitle, ymax, fmt, colors=None, height=340):
+    """series = {name: [value per exam or None]} → line chart over the exams."""
+    x = [e.label for e in exams]
+    fig = go.Figure()
+    palette = [C['blue'], C['teal'], C['orange'], C['red'], C['purple'], C['green'], C['gray']]
+    for k, (name, ys) in enumerate(series.items()):
+        color = (colors or {}).get(name, palette[k % len(palette)])
+        fig.add_trace(go.Scatter(
+            x=x, y=ys, name=name, mode='lines+markers+text', connectgaps=False,
+            line=dict(color=color, width=3), marker=dict(size=10, color=color),
+            text=[fmt(v) if v is not None and not pd.isna(v) else '' for v in ys], textposition='top center',
+            textfont=dict(size=11, color=color), hovertemplate=f'{name}: %{{text}}<extra>%{{x}}</extra>',
+        ))
+    fig.update_layout(**LAYOUT, title=title, height=height,
+        legend=dict(orientation='h', y=-0.18, x=0.5, xanchor='center', yanchor='top'),
+        xaxis=dict(showgrid=False, zeroline=False, type='category'),
+        yaxis=dict(title=ytitle, range=[0, ymax * 1.12], showgrid=True, gridcolor='#EEEEEE', zeroline=False,
+                   tickformat='.0%' if ymax == 1 else None),
+    )
+    return fig
+
+
+def _exam_means(e):
+    s = e.students
+    return (s['mc'].mean(), s['crq'].mean() if 'crq' in s else None, s['essay'].mean() if 'essay' in s else None)
+
+
+def trends_overview_html(exams):
+    """Main page: one line for multiple choice (and one for CRQs) plus a plain sentence."""
+    means = [_exam_means(e) for e in exams]
+    series = {'Multiple choice': [m[0] for m in means]}
+    if any(m[1] is not None and not pd.isna(m[1]) for m in means):
+        series['Constructed response'] = [m[1] for m in means]
+    html = to_div(_trend_line(exams, series, 'Average Score by CMA', '% correct', 1,
+                              lambda v: f'{v:.0%}', {'Multiple choice': C['blue'], 'Constructed response': C['orange']}))
+    if len(exams) > 1:
+        a, b = means[-2][0], means[-1][0]
+        word = 'up' if b - a >= 0.03 else ('down' if a - b >= 0.03 else 'about the same as')
+        tail = f' {abs(b - a) * 100:.0f} points from' if word != 'about the same as' else ''
+        html += (f'<p class="lead-note">On the multiple-choice questions, students averaged <b>{b:.0%}</b> on the '
+                 f'{_esc(exams[-1].label)}, {word}{tail} the {_esc(exams[-2].label)} ({a:.0%}).</p>')
+    return html
+
+
+def trends_written_extra_html(exams):
+    """Appendix: essay averages over time and the comparability caveat."""
+    means = [_exam_means(e) for e in exams]
+    html = ''
+    if any(m[2] is not None and not pd.isna(m[2]) for m in means):
+        html += to_div(_trend_line(exams, {'Short essay': [m[2] for m in means]}, 'Average Essay Rubric Score by CMA',
+                                   'Average rubric score (0–5)', 5, lambda v: f'{v:.1f}', {'Short essay': C['purple']}))
+    return html + ('<p class="note">Each CMA covers a different unit with different questions. A change in the '
+                   'overall average can come from the test as well as from the students. The skill standards and '
+                   'the students who took both CMAs give a closer comparison.</p>')
+
+
+def trends_class_html(exams):
+    """Main page: multiple-choice % correct by class, one line per class."""
+    classes = sorted({c for e in exams for c in e.students['Class'].unique()})
+    mc = {c: [(e.students.loc[e.students['Class'] == c, 'mc'].mean() if (e.students['Class'] == c).any() else None)
+              for e in exams] for c in classes}
+    return to_div(_trend_line(exams, mc, 'Multiple-Choice Average by Class', '% correct (multiple choice)', 1,
+                              lambda v: f'{v:.0%}', {c: CLASS_COLORS.get(c, C['blue']) for c in classes}))
+
+
+def trends_class_written_html(exams):
+    """Appendix: written results by class over time."""
+    classes = sorted({c for e in exams for c in e.students['Class'].unique()})
+    html = ''
+    for col, title, ytitle, ymax, fmt in (('crq', 'Constructed Response: % of Credits Earned by Class', '% of credits earned', 1, lambda v: f'{v:.0%}'),
+                                          ('essay', 'Short Essay: Average Rubric Score by Class', 'Average rubric score', 5, lambda v: f'{v:.1f}')):
+        ser = {c: [(e.students.loc[e.students['Class'] == c, col].mean() if col in e.students else None) for e in exams]
+               for c in classes}
+        ser = {c: [None if v is None or pd.isna(v) else v for v in ys] for c, ys in ser.items()}
+        if any(v is not None for ys in ser.values() for v in ys):
+            html += to_div(_trend_line(exams, ser, title, ytitle, ymax, fmt, {c: CLASS_COLORS.get(c, C['blue']) for c in classes}))
+    return html
+
+
+def trends_groups_html(exams):
+    def grp(s, name):
+        return {'General Ed': ~s['ELL'] & ~s['IEP'], 'IEP': s['IEP'], 'ELL': s['ELL']}[name]
+    names = ['General Ed', 'IEP', 'ELL']
+    ser = {}
+    for n in names:
+        ys = [e.students.loc[grp(e.students, n), 'mc'].mean() if grp(e.students, n).any() else None for e in exams]
+        if any(y is not None for y in ys):
+            ser[n] = ys
+    html = to_div(_trend_line(exams, ser, 'Multiple Choice: % Correct by Student Group', '% correct', 1,
+                              lambda v: f'{v:.0%}', {'General Ed': C['blue'], 'IEP': C['teal'], 'ELL': C['orange']}))
+    counts = ' · '.join(f'{e.label}: IEP {int(e.students["IEP"].sum())}, ELL {int(e.students["ELL"].sum())}' for e in exams)
+    return html + f'<p class="note">Number of students flagged: {counts}. Averages for small groups can change a lot from one month to the next.</p>'
+
+
+def trends_skill_panels_html(exams):
+    """Main page: skills tested this month, sorted into Getting stronger / About the same /
+    Needs attention by the change since the skill was last tested (MC and CRQ combined)."""
+    latest = exams[-1]
+    def pct_by_skill(e):
+        acc = {}
+        for skill, kind, pct, n in e.skills:
+            acc.setdefault(skill, []).append((pct, n))
+        return {k: sum(p * n for p, n in v) / sum(n for _, n in v) for k, v in acc.items()}
+    now = pct_by_skill(latest)
+    if not now:
+        return '<p class="muted">No skill standards are tagged on these CMAs.</p>'
+    before = {}
+    for e in exams[:-1]:
+        before.update({k: (v, e.label) for k, v in pct_by_skill(e).items()})
+    up, same, down, new = [], [], [], []
+    for skill, p in now.items():
+        if skill not in before:
+            new.append((skill, p, f'{p:.0%}, first time tested'))
+            continue
+        b, lbl = before[skill]
+        item = (skill, p, f'{b:.0%} in {lbl.split()[0]}, {p:.0%} now')
+        (up if p - b >= 0.05 else down if b - p >= 0.05 else same).append(item)
+
+    def panel(title, sub, items, color, bg):
+        lis = ''.join(f'<li><div class="tk-text">{_esc(sk)}<span class="tk-q">{_esc(note)}</span></div>'
+                      f'<div class="tk-pct" style="color:{color}">{p:.0%}</div>'
+                      f'<div class="tk-bar"><i style="width:{p:.0%};background:{color}"></i></div></li>'
+                      for sk, p, note in sorted(items, key=lambda x: x[1]))
+        return (f'<div class="tk-panel" style="--accent:{color};--tint:{bg}"><div class="tk-head">'
+                f'<span class="tk-title">{title}</span><span class="tk-count">{len(items)}</span></div>'
+                f'<div class="tk-sub">{sub}</div><ul>{lis or "<li class=tk-empty>None</li>"}</ul></div>')
+    html = ('<div class="tk-grid">'
+            + panel('Higher than before', 'Up 5 or more points', up, C['teal'], '#EEF9F6')
+            + panel('About the same', 'Within 5 points', same, C['orange'], '#FEF7EC')
+            + panel('Lower than before', 'Down 5 or more points', down, C['red'], '#FDF1F2')
+            + '</div>')
+    if new:
+        html += ('<p class="note">Tested for the first time: ' + '; '.join(f'{_esc(s)} ({p:.0%})' for s, p, _ in sorted(new, key=lambda x: x[1]))
+                 + '.</p>')
+    return html
+
+
+def trends_skills_html(exams):
+    """Heatmap of % correct by skill standard (rows) and CMA (columns); MC and CRQ shown separately."""
+    cells = {}
+    for j, e in enumerate(exams):
+        for skill, kind, pct, n in e.skills:
+            cells.setdefault((skill, kind), {})[j] = (pct, n)
+    if not cells:
+        return '<p class="muted">No skill standards are tagged on these CMAs.</p>'
+    rows = sorted(cells, key=lambda k: (k[1] != 'MC', k[0]))
+    ylab = [f'{s}' + ('  (CRQ)' if k == 'CRQ' else '') for s, k in rows]
+    z = [[cells[r].get(j, (None, 0))[0] for j in range(len(exams))] for r in rows]
+    txt = [[(f'{cells[r][j][0]:.0%}' + (f', {cells[r][j][1]}q' if r[1] == 'MC' else '')) if j in cells[r] else ''
+            for j in range(len(exams))] for r in rows]
+    fig = go.Figure(go.Heatmap(
+        z=z, x=[e.label for e in exams], y=ylab, text=txt, texttemplate='%{text}', textfont=dict(size=12),
+        colorscale=[[0, C['red']], [0.5, C['orange']], [0.7, C['teal']], [1, C['green']]], zmin=0.3, zmax=1,
+        hovertemplate='%{y}<br>%{x}: %{text}<extra></extra>', xgap=3, ygap=3, showscale=False,
+    ))
+    fig.update_layout(**LAYOUT, title='% Correct by Skill Standard', height=max(260, 90 + 34 * len(rows)),
+        xaxis=dict(side='top', showgrid=False, type='category'),
+        yaxis=dict(autorange='reversed', showgrid=False, tickfont=dict(size=12), ticksuffix='  '))
+    fig.update_layout(margin=dict(l=20, r=20, t=80, b=20))
+    return (to_div(fig) + '<p class="note">Skill standards appear on more than one CMA, so they can be compared '
+            'from month to month even though the content changes. "2q" means the cell is based on two '
+            'multiple-choice questions. Cells based on one or two questions can change a lot by chance.</p>')
+
+
+def trends_same_students_html(exams, detail=False):
+    """Students who took consecutive CMAs, matched by name: how their MC % changed (aggregate only).
+    detail=False gives the plain summary for the main page; True adds the distribution chart."""
+    out = []
+    for a, b in zip(exams, exams[1:]):
+        if not (a.named and b.named):
+            out.append(f'<p class="note">{_esc(a.label)} to {_esc(b.label)}: the score sheets do not both have '
+                       'student names, so students cannot be matched between these CMAs.</p>')
+            continue
+        sa = a.students[a.students['label'].map(is_named)].drop_duplicates('key').set_index('key')
+        sb = b.students[b.students['label'].map(is_named)].drop_duplicates('key').set_index('key')
+        both = sa.index.intersection(sb.index)
+        if not len(both):
+            out.append(f'<p class="note">{_esc(a.label)} to {_esc(b.label)}: no students matched by name.</p>')
+            continue
+        d = (sb.loc[both, 'mc'] - sa.loc[both, 'mc']) * 100
+        up, down = int((d >= 5).sum()), int((d <= -5).sum())
+        bins = list(range(-60, 70, 10))
+        counts = [int(((d >= lo) & (d < lo + 10)).sum()) for lo in bins]
+        fig = go.Figure(go.Bar(
+            x=[f'{lo:+d} to {lo + 10:+d}' for lo in bins], y=counts,
+            marker_color=[C['red'] if lo + 10 <= 0 else (C['teal'] if lo >= 0 else C['gray']) for lo in bins],
+            text=[c or '' for c in counts], textposition='outside', cliponaxis=False,
+            hovertemplate='%{x} points: %{y} students<extra></extra>', showlegend=False,
+        ))
+        fig.update_layout(**LAYOUT, title=f'Change in Each Student’s Multiple-Choice Score, {a.label} to {b.label}', height=320,
+            xaxis=dict(title='Change in % correct (points)', showgrid=False, tickangle=-35, tickfont=dict(size=10)),
+            yaxis=dict(title='Students', showgrid=True, gridcolor='#EEEEEE', zeroline=False, rangemode='tozero'))
+        by_cls = ''.join(
+            f'<li><b>{_esc(c)}</b> <span class="muted">(n={int((sb.loc[both, "Class"] == c).sum())})</span>: '
+            f'{d[sb.loc[both, "Class"] == c].mean():+.0f} points on average</li>'
+            for c in sorted(sb.loc[both, 'Class'].unique()))
+        if detail:
+            out.append(to_div(fig) + f'<div class="callout"><div class="callout-title">{len(both)} students took both CMAs</div>'
+                       f'<p style="margin:0 0 6px">Their multiple-choice score changed by {d.mean():+.1f} points on average '
+                       f'(median {d.median():+.0f}). {up} went up 5 or more points, {down} went down 5 or more points, '
+                       f'and {len(both) - up - down} stayed within 5 points.</p><ul>{by_cls}</ul></div>')
+        else:
+            out.append(f'<div class="callout"><div class="callout-title">{_esc(a.label)} to {_esc(b.label)}</div>'
+                       f'<p style="margin:0"><b>{len(both)}</b> students took both CMAs. On the multiple-choice '
+                       f'questions, <b>{up}</b> scored higher on the {_esc(b.label)}, <b>{down}</b> scored lower, and '
+                       f'<b>{len(both) - up - down}</b> scored about the same (within 5 points).</p></div>')
+    return ''.join(out)
+
+
+def trends_hero_html(t, exams):
+    meta = ''.join(f'<span>{_esc(e.label)} · {len(e.students)} students</span>' for e in exams)
+    return f'''<header class="hero">
+    <div class="hero-inner">
+      <a class="home-link" href="../index.html">← All reports</a>
+      <p class="eyebrow">GWHS Social Studies · Trends by Month</p>
+      <h1>{_esc(t["title"])}</h1>
+      <div class="meta">{meta}</div>
+    </div>
+  </header>
+  <nav><div class="nav-inner"></div></nav>'''

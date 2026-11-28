@@ -1,0 +1,83 @@
+---
+# TEACHER-ONLY report: lists students by name. render.py writes it next to each exam's public
+# report as *_teacher.html, which .gitignore keeps out of git; it is never linked from index.html.
+#   REPORT_CONFIG="US/November CMA/report.yml" quarto render teacher.qmd --metadata-file <title.yml>
+# Main sections are plain-language lists for colleagues; the dense student grid is in the appendix.
+lang: en
+format:
+  html:
+    minimal: true
+    embed-resources: true
+    section-divs: true
+    css: [assets/report.css, assets/teacher.css]
+    include-after-body: [assets/report-nav.html, assets/teacher.html]
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| output: asis
+import os
+import report_lib as lib
+
+config = os.environ.get('REPORT_CONFIG', 'US/November CMA/report.yml')  # set by render.py
+cfg = lib.load_config(config)
+x = lib.prepare(cfg)
+prev_cfg = lib.previous_config(config)
+prev = lib.exam_summary(prev_cfg) if prev_cfg else None
+lib.load_config(config)   # restore this exam's class colors after loading the previous one
+public = os.path.basename(cfg['output'])
+print(lib.raw(lib.hero_html(x, eyebrow='Teacher-only report · Contains student names',
+                            home_link=public).replace('class="eyebrow"', 'class="eyebrow warn"')
+              .replace('← All reports', '← Class-level report')))
+```
+
+::: {.main}
+
+```{python}
+#| output: asis
+print(lib.raw('<p class="privacy"><b>Teacher-only.</b> This page lists students by name. It is saved only on '
+              'this computer and is not uploaded. Do not post, email, or project it.</p>'))
+```
+
+## Reteach Groups {#reteach nav="Reteach"}
+
+::: {.subtitle}
+Students who answered fewer than half of a standard's questions correctly, by class. The standards with the lowest averages are listed first. Written questions list the students who left the question blank or did not earn the credit.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.teacher_reteach_html(x)))
+```
+
+## Follow-Up List {#check nav="Follow up"}
+
+::: {.subtitle}
+Students with no answers entered, written work not yet scored, or multiple-choice questions left blank.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.teacher_check_html(x)))
+```
+
+## Appendix: Student Answers by Question {#appendix .appendix nav="Appendix"}
+
+::: {.subtitle}
+Every student's answer to every question.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.teacher_grid_html(x, prev)))
+```
+
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.footer_html()))
+```

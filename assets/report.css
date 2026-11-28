@@ -212,3 +212,6 @@ footer { text-align: center; padding: 8px 24px 40px; font-size: .8rem; color: #9
   .meta span { border-color: var(--line); background: none; }
   section.level2 { break-inside: avoid; box-shadow: none; }
 }
+
+/* Plain-language summary sentence under a chart (trends page) */
+.lead-note { font-size: 1.02rem; color: var(--ink); margin: 6px 0 0; }

@@ -1,0 +1,37 @@
+<script>
+  // Class filter buttons (data-tf = which block) and click-to-sort table headings.
+  document.querySelectorAll('.q-btn[data-tf]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var t = btn.dataset.tf, cls = btn.dataset.class;
+      document.querySelectorAll('.q-btn[data-tf="' + t + '"]').forEach(function (b) { b.classList.toggle('q-btn-active', b === btn); });
+      document.querySelectorAll('[data-t="' + t + '"] [data-class]').forEach(function (el) {
+        el.style.display = (cls === 'All classes' || el.dataset.class === cls) ? '' : 'none';
+      });
+      // hide reteach cards left with no visible class lines
+      document.querySelectorAll('[data-t="' + t + '"] .rg').forEach(function (card) {
+        var lines = card.querySelectorAll('[data-class]');
+        if (!lines.length) return;
+        var any = [].some.call(lines, function (l) { return l.style.display !== 'none'; });
+        card.style.display = any ? '' : 'none';
+      });
+    });
+  });
+  document.querySelectorAll('table.sortable').forEach(function (table) {
+    table.querySelectorAll('thead th').forEach(function (th, col) {
+      th.addEventListener('click', function () {
+        var asc = !th.classList.contains('sorted-asc'), num = th.dataset.sort === 'num';
+        table.querySelectorAll('thead th').forEach(function (h) { h.classList.remove('sorted-asc', 'sorted-desc'); });
+        th.classList.add(asc ? 'sorted-asc' : 'sorted-desc');
+        var body = table.tBodies[0], rows = [].slice.call(body.rows);
+        rows.sort(function (a, b) {
+          var x = a.cells[col], y = b.cells[col];
+          var vx = x.dataset.v !== undefined ? x.dataset.v : x.textContent.trim();
+          var vy = y.dataset.v !== undefined ? y.dataset.v : y.textContent.trim();
+          var r = num ? (parseFloat(vx) || 0) - (parseFloat(vy) || 0) : vx.localeCompare(vy);
+          return asc ? r : -r;
+        });
+        rows.forEach(function (r) { body.appendChild(r); });
+      });
+    });
+  });
+</script>

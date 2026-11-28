@@ -1,0 +1,102 @@
+---
+# Month-over-month trends for one subject. render.py renders it once per */trends.yml:
+#   TRENDS_CONFIG="US/trends.yml" quarto render trends.qmd --metadata-file <title.yml>
+# Main sections are plain-language for colleagues; the detailed charts are in the appendix.
+# Public page: it shows only class- and group-level numbers, never student names.
+lang: en
+format:
+  html:
+    minimal: true
+    embed-resources: true
+    section-divs: true
+    css: assets/report.css
+    include-in-header:
+      text: |
+        <link rel="icon" type="image/webp" href="https://www.westinghousehs.org/images/index-page/gwhs-logo.webp">
+        <script src="assets/plotly.min.js"></script>
+    include-after-body: assets/report-nav.html
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| output: asis
+import os
+import report_lib as lib
+
+config = os.environ.get('TRENDS_CONFIG', 'US/trends.yml')  # set by render.py
+lib.write_plotly_js('assets/plotly.min.js')
+t = lib.load_trends(config)
+exams = [lib.exam_summary(p) for p in t['exams']]
+print(lib.raw(lib.trends_hero_html(t, exams)))
+```
+
+::: {.main}
+
+## Average Scores {#overview nav="Averages"}
+
+::: {.subtitle}
+The average score on each CMA this year.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.trends_overview_html(exams)))
+```
+
+## Skill Standards {#skills nav="Skills"}
+
+::: {.subtitle}
+Each skill standard on the latest CMA, compared with the last CMA that tested it.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.trends_skill_panels_html(exams)))
+```
+
+## Results by Class {#classes nav="Classes"}
+
+```{python}
+#| output: asis
+print(lib.raw(lib.trends_class_html(exams)))
+```
+
+## Students Who Took Both CMAs {#same nav="Same students"}
+
+::: {.subtitle}
+Each student's score compared with their own score on the previous CMA.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.trends_same_students_html(exams)))
+```
+
+## Appendix {#appendix .appendix nav="Appendix"}
+
+::: {.subtitle}
+More detailed charts and notes.
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(
+    '<h3 class="sub-head" style="border-top:0;padding-top:0;margin-top:6px">Skill standards by CMA</h3>'
+    + lib.trends_skills_html(exams)
+    + '<div class="divider"></div><h3 class="sub-head" style="border-top:0">Change for each student</h3>'
+    + lib.trends_same_students_html(exams, detail=True)
+    + '<div class="divider"></div><h3 class="sub-head" style="border-top:0">Student groups</h3>'
+    + lib.trends_groups_html(exams)
+    + '<div class="divider"></div><h3 class="sub-head" style="border-top:0">Written responses</h3>'
+    + lib.trends_class_written_html(exams) + lib.trends_written_extra_html(exams)))
+```
+
+:::
+
+```{python}
+#| output: asis
+print(lib.raw(lib.footer_html()))
+```

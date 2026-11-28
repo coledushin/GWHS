@@ -18,3 +18,8 @@ assets/plotly.min.js
 /report.html
 /.quarto/
 *.quarto.html
+
+# Teacher-only reports (render.py): they list students by name, so they never leave this computer
+*_teacher.html
+/teacher.html
+/trends.html

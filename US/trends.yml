@@ -1,0 +1,7 @@
+# Month-over-month trends page, rendered by render.py with trends.qmd.
+# List this year's exams in order; add each new CMA at the end.
+title: US History — 2026–27 Trends
+output: US/us_trends.html
+exams:
+  - US/October CMA/report.yml
+  - US/November CMA/report.yml

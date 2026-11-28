@@ -1,0 +1,34 @@
+/* Teacher-only report (teacher.qmd): privacy banner, reteach cards, student grid. */
+.privacy { background: #FDF1F2; color: #8A1F2B; border: 1px solid #F3C7CD; border-radius: 12px;
+  padding: 10px 14px; font-size: .88rem; margin: 0 0 4px; }
+.hero .eyebrow.warn { color: #FFB4BE; }
+.rg-list { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+.rg { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #FCFCFD; }
+.rg-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.rg-sub { font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--muted); margin: 8px 0 2px; }
+.rg-class { font-size: .9rem; line-height: 1.6; margin: 2px 0; }
+.chip { display: inline-block; min-width: 44px; text-align: center; padding: 1px 8px; border-radius: 999px;
+  font-weight: 700; font-size: .82rem; color: white; background: var(--c); }
+.tag { display: inline-block; padding: 0 6px; margin: 1px 2px 1px 0; border-radius: 6px; font-size: .75rem;
+  background: #FDF1F2; color: #A3313E; border: 1px solid #F3C7CD; white-space: nowrap; }
+.tscroll { overflow-x: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; }
+table.tgrid { border-collapse: collapse; width: 100%; font-size: .84rem; }
+.tgrid th, .tgrid td { padding: 5px 7px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.tgrid thead th { position: sticky; top: 0; background: #F7F8FA; cursor: pointer; user-select: none;
+  font-weight: 700; color: var(--navy); }
+.tgrid thead th:hover { background: #EEF1F5; }
+.tgrid th.sorted-asc::after { content: ' ▲'; font-size: .7em; }
+.tgrid th.sorted-desc::after { content: ' ▼'; font-size: .7em; }
+.tgrid td.nm { font-weight: 600; color: var(--navy); }
+.tgrid td.qc, .tgrid th.qc { text-align: center; width: 30px; }
+.tgrid td.ok { background: #E3F4EF; color: #1B6E5E; font-weight: 600; }
+.tgrid td.no { background: #FBE5E8; color: #A3313E; font-weight: 600; }
+.tgrid td.blank { background: #F1F2F4; color: #98A2B3; }
+.tgrid td.flags { font-size: .75rem; color: var(--muted); }
+.tgrid td.rt { white-space: normal; min-width: 160px; }
+.lg { padding: 0 6px; border-radius: 4px; }
+.lg.ok { background: #E3F4EF; color: #1B6E5E; } .lg.no { background: #FBE5E8; color: #A3313E; }
+.lg.blank { background: #F1F2F4; color: #667085; }
+.lead-note { font-size: 1.02rem; color: var(--ink); margin: 6px 0 0; }
+@media print { .tscroll { overflow: visible; border: 0; } .tgrid thead th { position: static; } }
