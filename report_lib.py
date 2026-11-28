@@ -2046,7 +2046,7 @@ def teacher_grid_html(ctx, prev=None):
             + ''.join(f'<th class="qc" data-sort="num" title="{_esc(ctx.std_name(q_std[i], 60) if q_std[i] else "")}">Q{i}</th>'
                       for i in range(1, nq + 1))
             + f'<th data-sort="num">MC</th>'
-            + ''.join(f'<th class="qc" data-sort="num" title="{_esc(_wrap(it["question"], 80))}">{_esc(it["label"])}</th>'
+            + ''.join(f'<th class="qc" data-sort="num" title="{_esc(" ".join(str(it["question"]).split()))}">{_esc(it["label"])}</th>'
                       for it in w_items)
             + (f'<th data-sort="num" title="Change in MC % correct since {_esc(prev.label)}">vs. {_esc(prev.label.split()[0][:3])}</th>' if prev_mc else '')
             + '<th data-sort="text">Standards below 50%</th>')
@@ -2153,7 +2153,7 @@ def teacher_reteach_html(ctx):
         if parts:
             tag = f' · {it["tag"]}' if it.get('tag') else ''
             cards.append(f'<div class="rg"><div class="rg-head"><b>{_esc(it["label"])}{_esc(tag)}</b> '
-                         f'<span class="muted">{_esc(_wrap(it["question"], 140)) if it["question"] else ""}</span></div>{parts}</div>')
+                         f'<span class="muted">{_esc(" ".join(str(it["question"]).split())) if it["question"] else ""}</span></div>{parts}</div>')
     classes = sorted(df['Class'].unique().tolist())
     if not cards:
         return '<p class="muted">No student is below 50% on any standard.</p>'
