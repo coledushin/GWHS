@@ -347,9 +347,13 @@ def load_data(file, subject=None):
     else:
         df = df_renamed.copy()
         df['Class'] = 'All Students'
-    # Drop rows with no MC answers (empty or summary rows); named ones are kept aside as absent
+    # Drop rows with no MC answers (empty or summary rows); named ones are kept aside as absent.
+    # A "-" means the student took the test and left that question blank, so a row of all "-"
+    # stays in: it scores 0 on those questions and counts toward "left a question blank".
     absent = df[df[answer_cols].isna().all(axis=1)]
     df = df.dropna(subset=answer_cols, how='all')
+    for c in answer_cols:
+        df[c] = df[c].mask(df[c].map(lambda v: isinstance(v, str) and v.strip() in ('-', '–', '—')))
     if 'Period' not in df.columns or df['Period'].isna().all():
         df['Period'] = 1
     for i in range(1, NQ + 1):
