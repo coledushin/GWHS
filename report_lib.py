@@ -111,8 +111,6 @@ _PART_ALIASES = {'Part II': ['SEQ', 'CRQ'], 'Part III': ['EIE'],
                  'Part IIIA': ['IIIA'], 'Part IIIB': ['IIIB', 'CLE']}
 
 ESSAY_TARGET = 3   # rubric level treated as "on track" when summarizing 0–5 essays
-# Scores-sheet columns that identify a student (used only by the teacher-only report)
-NAME_COLS = ['Student', 'First', 'Last', 'Key', 'Student ID', 'ID']
 
 
 def _infer_subject(q):
@@ -347,10 +345,9 @@ def load_data(file, subject=None):
     else:
         df = df_renamed.copy()
         df['Class'] = 'All Students'
-    # Drop rows with no MC answers (empty or summary rows); named ones are kept aside as absent.
+    # Drop rows with no MC answers (not entered yet, or summary rows).
     # A "-" means the student took the test and left that question blank, so a row of all "-"
     # stays in: it scores 0 on those questions and counts toward "left a question blank".
-    absent = df[df[answer_cols].isna().all(axis=1)]
     df = df.dropna(subset=answer_cols, how='all')
     for c in answer_cols:
         df[c] = df[c].mask(df[c].map(lambda v: isinstance(v, str) and v.strip() in ('-', '–', '—')))
@@ -399,8 +396,6 @@ def load_data(file, subject=None):
             df.loc[empty, it['col']] = 0.0
             df.loc[empty, f"WB_{it['id']}"] = True
 
-    # Plain records, not a DataFrame: pandas compares attrs when it combines frames.
-    df.attrs['absent'] = absent[[c for c in absent.columns if c in NAME_COLS + ['Class', 'Period']]].to_dict('records')
     return df, q, written, subject, std_lookup, std_name, answer_cols, correct_cols, NQ
 
 
@@ -2111,11 +2106,12 @@ def teacher_grid_html(ctx, prev=None):
             f'<tbody>{"".join(rows)}</tbody></table></div>')
 
 
-def _names_by_class(df, mask, labels, extra=None):
-    """'<b>Class</b>: name, name' lines (one per class), or '' when the mask is empty."""
+def _names_by_class(df, mask, labels, extra=None, order=None):
+    """'<b>Class</b>: name, name' lines (one per class), or '' when the mask is empty.
+    order(i) sorts the names within a class (default: by last name)."""
     out = []
     for cls in sorted(df.loc[mask, 'Class'].unique().tolist()):
-        idx = sorted(df.index[mask & (df['Class'] == cls)], key=lambda i: name_sort(labels[i]))
+        idx = sorted(df.index[mask & (df['Class'] == cls)], key=order or (lambda i: name_sort(labels[i])))
         names = ', '.join(_esc(labels[i]) + (f' <span class="muted">({extra(i)})</span>' if extra else '') for i in idx)
         out.append(f'<div class="rg-class" data-class="{_esc(cls)}"><b>{_esc(cls)}</b> '
                    f'<span class="muted">({len(idx)})</span>: {names}</div>')
@@ -2162,37 +2158,6 @@ def teacher_reteach_html(ctx):
     if not cards:
         return '<p class="muted">No student is below 50% on any standard.</p>'
     return _class_filter('rg', classes) + f'<div class="rg-list" data-t="rg">{"".join(cards)}</div>'
-
-
-def teacher_check_html(ctx):
-    """Students to follow up with: absent, written not scored yet, MC questions left blank."""
-    df = ctx.df
-    labels = {i: student_label(r) for i, r in df.iterrows()}
-    out = []
-    absent = pd.DataFrame(df.attrs.get('absent') or [])
-    if len(absent):
-        al = {i: student_label(r) for i, r in absent.iterrows()}
-        named = [i for i in absent.index if is_named(al[i]) or any(_present(absent.at[i, c]) for c in absent.columns if c in NAME_COLS)]
-        if named:
-            a = absent.loc[named].copy()
-            a['Class'] = a['Class'].fillna('No class')
-            out.append(f'<div class="rg"><div class="rg-head"><b>No answers entered</b> '
-                       f'<span class="muted">absent or not entered yet ({len(named)})</span></div>'
-                       + _names_by_class(a, pd.Series(True, index=a.index), al) + '</div>')
-    pool = _written_pool(df, ctx.written)
-    if any(it['entered'] for it in ctx.written) and len(pool) < len(df):
-        m = ~df.index.isin(pool.index)
-        out.append(f'<div class="rg"><div class="rg-head"><b>Written response not scored yet</b> '
-                   f'<span class="muted">took the multiple choice ({int(m.sum())})</span></div>'
-                   + _names_by_class(df, pd.Series(m, index=df.index), labels) + '</div>')
-    m = df['MC_Blank'] > 0
-    if m.any():
-        out.append(f'<div class="rg"><div class="rg-head"><b>Left multiple-choice questions blank</b> '
-                   f'<span class="muted">{int(m.sum())}</span></div>'
-                   + _names_by_class(df, m, labels, extra=lambda i: f'{int(df.at[i, "MC_Blank"])} blank') + '</div>')
-    if not out:
-        return '<p class="muted">No follow-ups. Every student has answers and written scores.</p>'
-    return _class_filter('chk', sorted(df['Class'].unique().tolist())) + f'<div class="rg-list" data-t="chk">{"".join(out)}</div>'
 
 
 # ── Month-over-month trends (trends.qmd) ─────────────────────────────────────────────────

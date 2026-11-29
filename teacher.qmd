@@ -53,15 +53,15 @@ Students who answered fewer than half of a standard's questions correctly, by cl
 print(lib.raw(lib.teacher_reteach_html(x)))
 ```
 
-## Follow-Up List {#check nav="Follow up"}
-
-::: {.subtitle}
-Students with no answers entered, written work not yet scored, or multiple-choice questions left blank.
-:::
-
 ```{python}
 #| output: asis
-print(lib.raw(lib.teacher_check_html(x)))
+# Optional local add-on sections from teacher_local.py, if that git-ignored file exists here.
+try:
+    import teacher_local
+except ImportError:
+    teacher_local = None
+for title, anchor, nav, subtitle, body in (teacher_local.extra_sections(x) if teacher_local else []):
+    print(lib.md_section(title, anchor, nav, body, subtitle))
 ```
 
 ## Appendix: Student Answers by Question {#appendix .appendix nav="Appendix"}

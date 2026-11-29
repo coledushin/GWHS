@@ -59,6 +59,13 @@ if x.show_classes:
         lib.class_period_html(x.df, x.nq)))
 ```
 
+## Student Group Comparison {#groups nav="Groups"}
+
+```{python}
+#| output: asis
+print(lib.raw(lib.groups_section_html(x.df, x.nq)))
+```
+
 ## Which Questions Were Hardest? {#difficulty nav="Difficulty"}
 
 ::: {.subtitle}
@@ -82,13 +89,6 @@ print(lib.raw(lib.distractor_html(x.df, x.q, x.nq)))
 if x.has_written:
     print(lib.md_section('Written Response', 'written', 'Written',
         lib.written_section_html(x.df, x.written, x.show_classes)))
-```
-
-## Student Group Comparison {#groups nav="Groups"}
-
-```{python}
-#| output: asis
-print(lib.raw(lib.groups_section_html(x.df, x.nq)))
 ```
 
 ## Key Takeaways {#takeaways nav="Takeaways"}

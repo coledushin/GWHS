@@ -23,3 +23,6 @@ assets/plotly.min.js
 *_teacher.html
 /teacher.html
 /trends.html
+
+# Local-only teacher report add-ons: never committed
+teacher_local.py
