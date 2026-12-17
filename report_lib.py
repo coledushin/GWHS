@@ -2202,6 +2202,13 @@ def trends_overview_html(exams):
         tail = f' {abs(b - a) * 100:.0f} points from' if word != 'about the same as' else ''
         html += (f'<p class="lead-note">On the multiple-choice questions, students averaged <b>{b:.0%}</b> on the '
                  f'{_esc(exams[-1].label)}, {word}{tail} the {_esc(exams[-2].label)} ({a:.0%}).</p>')
+        # Scores still coming in: say which classes are in, and compare the same classes
+        now_cls = set(exams[-1].students['Class'].unique()); prev = exams[-2].students
+        if now_cls < set(prev['Class'].unique()):
+            same = prev[prev['Class'].isin(now_cls)]['mc'].mean()
+            names = ' and '.join(sorted(now_cls)) if len(now_cls) <= 2 else ', '.join(sorted(now_cls))
+            html += (f'<p class="note">The {_esc(exams[-1].label)} results so far include only {_esc(names)}. '
+                     f'On the {_esc(exams[-2].label)}, those same classes averaged {same:.0%}.</p>')
     return html
 
 

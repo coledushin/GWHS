@@ -1,0 +1,9 @@
+# Report config, rendered by render.py with report.qmd. Paths are relative to the repo root.
+file: US/December CMA/US December CMA Data.xlsx
+title: US History CMA — December 2026
+output: US/December CMA/us_december_cma_report.html
+class_colors:          # palette names from report_lib.C, or hex codes
+  Bermejo: blue
+  Dushin: orange
+  "Klein / Cooper": purple
+  Kovelsky: teal

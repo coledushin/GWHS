@@ -5,3 +5,4 @@ output: US/us_trends.html
 exams:
   - US/October CMA/report.yml
   - US/November CMA/report.yml
+  - US/December CMA/report.yml
