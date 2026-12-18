@@ -2206,7 +2206,8 @@ def trends_overview_html(exams):
         now_cls = set(exams[-1].students['Class'].unique()); prev = exams[-2].students
         if now_cls < set(prev['Class'].unique()):
             same = prev[prev['Class'].isin(now_cls)]['mc'].mean()
-            names = ' and '.join(sorted(now_cls)) if len(now_cls) <= 2 else ', '.join(sorted(now_cls))
+            cl = sorted(now_cls)
+            names = ' and '.join(cl) if len(cl) <= 2 else ', '.join(cl[:-1]) + ', and ' + cl[-1]
             html += (f'<p class="note">The {_esc(exams[-1].label)} results so far include only {_esc(names)}. '
                      f'On the {_esc(exams[-2].label)}, those same classes averaged {same:.0%}.</p>')
     return html
