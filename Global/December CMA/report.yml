@@ -1,0 +1,7 @@
+# Report config, rendered by render.py with report.qmd. Paths are relative to the repo root.
+file: Global/December CMA/Global December CMA Data.xlsx
+title: Global History CMA — December 2026
+output: Global/December CMA/global_december_cma_report.html
+class_colors:          # palette names from report_lib.C, or hex codes
+  Sourial: blue
+  Dushin: orange

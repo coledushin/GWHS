@@ -5,3 +5,4 @@ output: Global/global_trends.html
 exams:
   - Global/October CMA/report.yml
   - Global/November CMA/report.yml
+  - Global/December CMA/report.yml
